@@ -25,6 +25,7 @@
 #include <X11/extensions/Xrandr.h>
 
 #include "backends/meta-output.h"
+#include "backends/x11/meta-gpu-xrandr.h"
 #include "backends/x11/meta-monitor-manager-xrandr.h"
 
 void meta_output_xrandr_apply_mode (MetaOutput *output);
@@ -34,9 +35,9 @@ void meta_output_xrandr_change_backlight (MetaOutput *output,
 
 GBytes * meta_output_xrandr_read_edid (MetaOutput *output);
 
-MetaOutput * meta_create_xrandr_output (MetaMonitorManager *monitor_manager,
-                                        XRROutputInfo      *xrandr_output,
-                                        RROutput            output_id,
-                                        RROutput            primary_output);
+MetaOutput * meta_create_xrandr_output (MetaGpuXrandr *gpu_xrandr,
+                                        XRROutputInfo *xrandr_output,
+                                        RROutput       output_id,
+                                        RROutput       primary_output);
 
 #endif /* META_OUTPUT_XRANDR */
