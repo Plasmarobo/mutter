@@ -23,11 +23,20 @@
 
 #include <gudev/gudev.h>
 
+#include "backends/native/meta-backend-native-types.h"
+
 #define META_TYPE_UDEV (meta_udev_get_type ())
 G_DECLARE_FINAL_TYPE (MetaUdev, meta_udev, META, UDEV, GObject)
 
 GUdevClient * meta_udev_get_gudev_client (MetaUdev *udev);
 
-MetaUdev * meta_udev_new (void);
+gboolean meta_is_udev_device_platform_device (GUdevDevice *device);
+
+gboolean meta_is_udev_device_boot_vga (GUdevDevice *device);
+
+GList * meta_udev_list_drm_devices (MetaUdev  *udev,
+                                    GError   **error);
+
+MetaUdev * meta_udev_new (MetaBackendNative *backend_native);
 
 #endif /* META_UDEV_H */
