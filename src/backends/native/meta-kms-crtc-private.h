@@ -28,4 +28,6 @@ MetaKmsCrtc * meta_kms_crtc_new (MetaKmsImplDevice *impl_device,
                                  drmModeCrtc       *drm_crtc,
                                  int                idx);
 
+void meta_kms_crtc_update_state (MetaKmsCrtc *crtc);
+
 #endif /* META_KMS_CRTC_PRIVATE_H */
