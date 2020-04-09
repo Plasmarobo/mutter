@@ -24,6 +24,7 @@
 #ifndef META_WAYLAND_DATA_OFFER_H
 #define META_WAYLAND_DATA_OFFER_H
 
+#include "meta/meta-selection.h"
 #include "wayland/meta-wayland-data-source.h"
 
 struct _MetaWaylandDataOffer
