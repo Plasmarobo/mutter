@@ -27,6 +27,8 @@
 
 #include "cogl-nop-framebuffer.h"
 
+#include "cogl-framebuffer-private.h"
+
 struct _CoglNopFramebuffer
 {
   CoglFramebufferDriver parent;
@@ -36,6 +38,13 @@ G_DEFINE_TYPE (CoglNopFramebuffer, cogl_nop_framebuffer,
                COGL_TYPE_FRAMEBUFFER_DRIVER)
 
 static void
+cogl_nop_framebuffer_query_bits (CoglFramebufferDriver *driver,
+                                 CoglFramebufferBits   *bits)
+{
+  memset (bits, 0, sizeof (CoglFramebufferBits));
+}
+
+static void
 cogl_nop_framebuffer_init (CoglNopFramebuffer *nop_framebuffer)
 {
 }
@@ -43,4 +52,8 @@ cogl_nop_framebuffer_init (CoglNopFramebuffer *nop_framebuffer)
 static void
 cogl_nop_framebuffer_class_init (CoglNopFramebufferClass *klass)
 {
+  CoglFramebufferDriverClass *driver_class =
+    COGL_FRAMEBUFFER_DRIVER_CLASS (klass);
+
+  driver_class->query_bits = cogl_nop_framebuffer_query_bits;
 }
