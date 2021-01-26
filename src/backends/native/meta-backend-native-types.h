@@ -27,6 +27,8 @@ typedef struct _MetaSeatImpl MetaSeatImpl;
 typedef struct _MetaKeymapNative MetaKeymapNative;
 typedef struct _MetaRendererNative MetaRendererNative;
 typedef struct _MetaGpuKms MetaGpuKms;
+typedef struct _MetaCrtcVirtual MetaCrtcVirtual;
+typedef struct _MetaCrtcModeVirtual MetaCrtcModeVirtual;
 
 typedef enum _MetaSeatNativeFlag
 {
