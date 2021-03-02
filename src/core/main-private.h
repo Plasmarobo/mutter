@@ -21,13 +21,7 @@
 #define META_MAIN_PRIVATE_H
 
 #include "core/util-private.h"
-
-typedef enum _MetaX11DisplayPolicy
-{
-  META_X11_DISPLAY_POLICY_MANDATORY,
-  META_X11_DISPLAY_POLICY_ON_DEMAND,
-  META_X11_DISPLAY_POLICY_DISABLED,
-} MetaX11DisplayPolicy;
+#include "core/meta-private-enums.h"
 
 META_EXPORT_TEST
 MetaX11DisplayPolicy meta_get_x11_display_policy (void);
