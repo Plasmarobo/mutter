@@ -29,6 +29,7 @@ typedef struct _MetaRendererNative MetaRendererNative;
 typedef struct _MetaGpuKms MetaGpuKms;
 typedef struct _MetaCrtcVirtual MetaCrtcVirtual;
 typedef struct _MetaCrtcModeVirtual MetaCrtcModeVirtual;
+typedef struct _MetaDevicePool MetaDevicePool;
 
 typedef enum _MetaSeatNativeFlag
 {
