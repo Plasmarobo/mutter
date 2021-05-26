@@ -22,9 +22,12 @@
 
 #include <glib-object.h>
 
+#include "core/util-private.h"
+
 typedef struct _MetaThread MetaThread;
 
 #define META_TYPE_THREAD_IMPL (meta_thread_impl_get_type ())
+META_EXPORT_TEST
 G_DECLARE_DERIVABLE_TYPE (MetaThreadImpl, meta_thread_impl,
                           META, THREAD_IMPL, GObject)
 
@@ -33,6 +36,7 @@ struct _MetaThreadImplClass
   GObjectClass parent_class;
 };
 
+META_EXPORT_TEST
 MetaThread * meta_thread_impl_get_thread (MetaThreadImpl *thread_impl);
 
 GMainContext * meta_thread_impl_get_main_context (MetaThreadImpl *thread_impl);
