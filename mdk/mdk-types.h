@@ -18,6 +18,7 @@
 #pragma once
 
 typedef struct _MdkContext MdkContext;
+typedef struct _MdkKeyboard MdkKeyboard;
 typedef struct _MdkMonitor MdkMonitor;
 typedef struct _MdkPipewire MdkPipewire;
 typedef struct _MdkPointer MdkPointer;
