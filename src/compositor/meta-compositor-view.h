@@ -36,8 +36,8 @@ struct _MetaCompositorViewClass
 };
 
 #define META_TYPE_COMPOSITOR_VIEW (meta_compositor_view_get_type ())
-G_DECLARE_FINAL_TYPE (MetaCompositorView, meta_compositor_view,
-                      META, COMPOSITOR_VIEW, GObject)
+G_DECLARE_DERIVABLE_TYPE (MetaCompositorView, meta_compositor_view,
+                          META, COMPOSITOR_VIEW, GObject)
 
 MetaCompositorView *meta_compositor_view_new (ClutterStageView *stage_view);
 
