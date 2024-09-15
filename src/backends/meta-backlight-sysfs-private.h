@@ -29,6 +29,7 @@ G_DECLARE_FINAL_TYPE (MetaBacklightSysfs,
                       META, BACKLIGHT_SYSFS,
                       MetaBacklight)
 
+META_EXPORT_TEST
 MetaBacklightSysfs * meta_backlight_sysfs_new (MetaBackend           *backend,
                                                const MetaOutputInfo  *output_info,
                                                GError               **error);
