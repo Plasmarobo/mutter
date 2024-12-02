@@ -28,13 +28,13 @@
 
 #pragma once
 
-#include "cogl/cogl-texture-driver.h"
+#include "cogl/driver/gl/cogl-texture-driver-gl-private.h"
 
 
 G_DECLARE_FINAL_TYPE (CoglTextureDriverGLES2,
                       cogl_texture_driver_gles2,
                       COGL,
                       TEXTURE_DRIVER_GLES2,
-                      CoglTextureDriver)
+                      CoglTextureDriverGL)
 
 #define COGL_TYPE_TEXTURE_DRIVER_GLES2 (cogl_texture_driver_gles2_get_type ())
