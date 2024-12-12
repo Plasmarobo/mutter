@@ -33,12 +33,27 @@
 
 G_DEFINE_ABSTRACT_TYPE (CoglDriver, cogl_driver, G_TYPE_OBJECT)
 
+static CoglBufferImpl *
+cogl_driver_default_create_buffer_impl (CoglDriver *driver)
+{
+  g_assert_not_reached ();
+}
+
 static void
 cogl_driver_class_init (CoglDriverClass *klass)
 {
+  klass->create_buffer_impl = cogl_driver_default_create_buffer_impl;
 }
 
 static void
 cogl_driver_init (CoglDriver *driver)
 {
+}
+
+CoglBufferImpl *
+cogl_driver_create_buffer_impl (CoglDriver *driver)
+{
+  CoglDriverClass *klass = COGL_DRIVER_GET_CLASS (driver);
+
+  return klass->create_buffer_impl (driver);
 }
