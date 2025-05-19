@@ -19,12 +19,14 @@
 
 #include "mdk-main-window.h"
 
+#include "mdk-window.h"
+
 struct _MdkMainWindow
 {
-  GtkApplicationWindow parent;
+  MdkWindow parent;
 };
 
-G_DEFINE_TYPE (MdkMainWindow, mdk_main_window, GTK_TYPE_APPLICATION_WINDOW)
+G_DEFINE_TYPE (MdkMainWindow, mdk_main_window, MDK_TYPE_WINDOW)
 
 static void
 mdk_main_window_dispose (GObject *object)

@@ -17,9 +17,8 @@
 
 #pragma once
 
-#include <gtk/gtk.h>
+#include "mdk-window.h"
 
 #define MDK_TYPE_MAIN_WINDOW (mdk_main_window_get_type ())
 G_DECLARE_FINAL_TYPE (MdkMainWindow, mdk_main_window,
-                      MDK, MAIN_WINDOW,
-                      GtkApplicationWindow)
+                      MDK, MAIN_WINDOW, MdkWindow)
