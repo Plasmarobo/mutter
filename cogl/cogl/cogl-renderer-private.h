@@ -30,8 +30,6 @@
 
 #pragma once
 
-#include <gmodule.h>
-
 #include "cogl/cogl-driver-private.h"
 #include "cogl/cogl-texture-driver.h"
 #include "cogl/cogl-context.h"
@@ -46,4 +44,5 @@ CoglClosure * cogl_renderer_add_idle_closure (CoglRenderer  *renderer,
 
 CoglList * cogl_renderer_get_idle_closures (CoglRenderer *renderer);
 
-GModule * cogl_renderer_get_gl_module (CoglRenderer *renderer);
+void cogl_renderer_set_driver (CoglRenderer *renderer,
+                               CoglDriver   *driver);
