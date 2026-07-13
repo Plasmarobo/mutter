@@ -117,8 +117,23 @@ meta_is_udev_device_ignore (GUdevDevice *device)
 gboolean
 meta_is_udev_test_device (GUdevDevice *device)
 {
-  return g_strcmp0 (g_udev_device_get_property (device, "ID_PATH"),
-                    "platform-vkms") == 0;
+  const char *sysfs_path;
+
+  if (g_strcmp0 (g_udev_device_get_property (device, "ID_PATH"),
+                 "platform-vkms") == 0)
+    return TRUE;
+
+  /* Newer kernels (>= ~6.15) expose vkms on the "faux" bus rather than as a
+   * platform device, and udev's path_id builtin does not compute an ID_PATH
+   * for faux devices. In the VKMS test backend the only faux DRM devices are
+   * vkms instances (including extra ones created via configfs), so treat any
+   * faux-bus device as a test device. This is only consulted by the VKMS test
+   * backend, never in production. (vfio-handoff fork) */
+  sysfs_path = g_udev_device_get_sysfs_path (device);
+  if (sysfs_path && strstr (sysfs_path, "/devices/faux/"))
+    return TRUE;
+
+  return FALSE;
 }
 
 gboolean

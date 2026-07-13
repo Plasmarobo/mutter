@@ -429,6 +429,28 @@ meta_kms_create_device (MetaKms            *kms,
   return device;
 }
 
+/*
+ * meta_kms_remove_device: (vfio-handoff fork)
+ * Remove and dispose a KMS device at runtime, dropping the list's owning
+ * reference. If nothing else holds the device this finalizes it and closes the
+ * underlying DRM fd.
+ */
+void
+meta_kms_remove_device (MetaKms       *kms,
+                        MetaKmsDevice *device)
+{
+  GList *link;
+
+  link = g_list_find (kms->devices, device);
+  if (!link)
+    return;
+
+  kms->devices = g_list_remove_link (kms->devices, link);
+  g_list_free (link);
+
+  g_object_unref (device);
+}
+
 gboolean
 meta_kms_is_shutting_down (MetaKms *kms)
 {

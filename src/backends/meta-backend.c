@@ -65,6 +65,7 @@
 #include "backends/meta-input-settings-private.h"
 #include "backends/meta-logical-monitor.h"
 #include "backends/meta-monitor-manager-dummy.h"
+#include "backends/meta-monitor-manager-private.h"
 #include "backends/meta-remote-access-controller-private.h"
 #include "backends/meta-renderdoc.h"
 #include "backends/meta-settings-private.h"
@@ -122,6 +123,7 @@ enum
   LAST_DEVICE_CHANGED,
   LID_IS_CLOSED_CHANGED,
   GPU_ADDED,
+  GPU_REMOVED,
   PREPARE_SHUTDOWN,
   PAUSE,
   RESUME,
@@ -964,6 +966,21 @@ meta_backend_class_init (MetaBackendClass *klass)
    */
   signals[GPU_ADDED] =
     g_signal_new ("gpu-added",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0,
+                  NULL, NULL, NULL,
+                  G_TYPE_NONE, 1, META_TYPE_GPU);
+  /**
+   * MetaBackend::gpu-removed: (skip)
+   * @backend: the #MetaBackend
+   * @gpu: (type gpointer): the #MetaGpu being removed (still valid during emit)
+   *
+   * Emitted (by the vfio-handoff fork) when a GPU is dynamically removed at
+   * runtime so subsystems can drop their per-GPU state and close its fds.
+   */
+  signals[GPU_REMOVED] =
+    g_signal_new ("gpu-removed",
                   G_TYPE_FROM_CLASS (klass),
                   G_SIGNAL_RUN_LAST,
                   0,
@@ -1950,6 +1967,53 @@ meta_backend_add_gpu (MetaBackend *backend,
   priv->gpus = g_list_append (priv->gpus, gpu);
 
   g_signal_emit (backend, signals[GPU_ADDED], 0, gpu);
+}
+
+/*
+ * meta_backend_remove_gpu: (vfio-handoff fork)
+ * Dynamically remove a GPU at runtime. The caller is responsible for first
+ * disabling the GPU's output (e.g. via a monitors-config apply) so that no
+ * monitor, logical monitor or renderer view still references the GPU's CRTCs
+ * and outputs. This emits ::gpu-removed while @gpu is still alive so listeners
+ * (renderer, cursor renderer) can tear down their per-GPU state, then drops the
+ * list's owning reference (destroying @gpu and closing its device fds).
+ */
+void
+meta_backend_remove_gpu (MetaBackend *backend,
+                         MetaGpu     *gpu)
+{
+  MetaBackendPrivate *priv = meta_backend_get_instance_private (backend);
+  MetaMonitorManager *monitor_manager;
+  GList *link;
+
+  link = g_list_find (priv->gpus, gpu);
+  if (!link)
+    return;
+
+  priv->gpus = g_list_remove_link (priv->gpus, link);
+  g_list_free (link);
+
+  /* Rebuild the monitor manager's derived state (monitors, logical monitors,
+   * CRTC/output lists and views) from the remaining GPUs *while @gpu is still
+   * alive and before signalling its removal*. Otherwise a surviving
+   * monitor/output for this GPU keeps dangling pointers into the GPU's CRTCs,
+   * which are freed on unref below — a later apply_monitors_config then
+   * dereferences a freed CRTC (meta_crtc_is_leased).
+   *
+   * This runs before GPU_REMOVED so the renderer's handler can flush the
+   * onscreens this reconfigure detaches while @gpu (and its renderer data) are
+   * still alive; those onscreens' secondary-GPU state points back at @gpu.
+   *
+   * Precondition (see the doc comment): the caller has already disabled this
+   * GPU's output, so the pointer/cursor is not on it and the reconfigure does
+   * not touch a soon-to-be-removed CRTC. */
+  monitor_manager = meta_backend_get_monitor_manager (backend);
+  if (monitor_manager)
+    meta_monitor_manager_reload (monitor_manager);
+
+  g_signal_emit (backend, signals[GPU_REMOVED], 0, gpu);
+
+  g_object_unref (gpu);
 }
 
 GList *
