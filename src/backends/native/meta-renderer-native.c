@@ -58,6 +58,7 @@
 #include "backends/native/meta-device-pool.h"
 #include "backends/native/meta-kms-cursor-manager.h"
 #include "backends/native/meta-kms-device.h"
+#include "backends/native/meta-kms-connector.h"
 #include "backends/native/meta-kms-plane.h"
 #include "backends/native/meta-kms-utils.h"
 #include "backends/native/meta-kms.h"
@@ -185,7 +186,8 @@ meta_gbm_device_from_gpu (MetaGpuKms *gpu_kms)
 
   renderer_gpu_data = meta_renderer_native_get_gpu_data (renderer_native,
                                                          gpu_kms);
-  g_assert (renderer_gpu_data);
+  if (!renderer_gpu_data)
+    return NULL;
   render_device = renderer_gpu_data->render_device;
 
   if (!META_IS_RENDER_DEVICE_GBM (render_device))
@@ -1580,12 +1582,57 @@ renderer_data_mode_to_string (MetaRendererNativeMode mode)
   g_assert_not_reached ();
 }
 
+/*
+ * meta_gpu_kms_is_delegated: (vfio-handoff fork)
+ * A GPU is "delegated" when one of its connectors is listed in the
+ * MUTTER_VFIO_DELEGATE_CONNECTORS environment variable (comma-separated
+ * connector names, e.g. "DP-2"). mutter never creates a render device for a
+ * delegated GPU — it holds no userspace driver state for it (crucial for
+ * NVIDIA, whose driver never releases its fds once loaded) — and its output is
+ * scanned out by an external leased worker instead of by mutter.
+ */
+static gboolean
+meta_gpu_kms_is_delegated (MetaGpuKms *gpu_kms)
+{
+  const char *list = g_getenv ("MUTTER_VFIO_DELEGATE_CONNECTORS");
+  g_auto (GStrv) names = NULL;
+  MetaKmsDevice *device;
+  GList *l;
+
+  if (!list || !*list || !gpu_kms)
+    return FALSE;
+
+  names = g_strsplit (list, ",", -1);
+  device = meta_gpu_kms_get_kms_device (gpu_kms);
+  for (l = meta_kms_device_get_connectors (device); l; l = l->next)
+    {
+      const char *conn_name = meta_kms_connector_get_name (l->data);
+      int i;
+
+      for (i = 0; names[i]; i++)
+        {
+          if (g_strcmp0 (g_strstrip (names[i]), conn_name) == 0)
+            return TRUE;
+        }
+    }
+
+  return FALSE;
+}
+
 static gboolean
 create_renderer_gpu_data (MetaRendererNative  *renderer_native,
                           MetaGpuKms          *gpu_kms,
                           GError             **error)
 {
   MetaRendererNativeGpuData *renderer_gpu_data;
+
+  if (gpu_kms && meta_gpu_kms_is_delegated (gpu_kms))
+    {
+      g_message ("Skipping render device for delegated GPU '%s' "
+                 "(scanned out by external worker)",
+                 meta_gpu_kms_get_file_path (gpu_kms));
+      return TRUE;
+    }
 
   renderer_gpu_data =
     meta_renderer_native_create_renderer_gpu_data (renderer_native,
@@ -1620,6 +1667,14 @@ meta_renderer_native_ensure_gpu_data (MetaRendererNative  *renderer_native,
 {
   MetaRendererNativeGpuData *renderer_gpu_data;
 
+  if (gpu_kms && meta_gpu_kms_is_delegated (gpu_kms))
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                   "GPU '%s' is delegated; mutter does not render on it",
+                   meta_gpu_kms_get_file_path (gpu_kms));
+      return FALSE;
+    }
+
   renderer_gpu_data = g_hash_table_lookup (renderer_native->gpu_datas, gpu_kms);
   if (renderer_gpu_data)
     return TRUE;
@@ -1652,6 +1707,39 @@ on_gpu_added (MetaBackendNative  *backend_native,
     }
 
   cogl_display_egl_ensure_current (COGL_DISPLAY_EGL (cogl_display));
+}
+
+static void
+on_gpu_removed (MetaBackendNative  *backend_native,
+                MetaGpu            *gpu,
+                MetaRendererNative *renderer_native)
+{
+  MetaGpuKms *gpu_kms;
+
+  if (!META_IS_GPU_KMS (gpu))
+    return;
+
+  gpu_kms = META_GPU_KMS (gpu);
+
+  /* The monitor-manager reconfigure that precedes this signal detaches every
+   * onscreen (see detach_onscreens) and defers freeing them. Some of those
+   * onscreens carry secondary-GPU state that points back at @gpu_kms and its
+   * renderer data. Free them now, while @gpu_kms and its GPU data are still
+   * alive, so secondary_gpu_state_free does not dereference freed memory when
+   * the frees would otherwise happen on a later frame. */
+  clear_detached_onscreens (renderer_native);
+
+  /* If the primary GPU is being removed, forget it so later teardown and
+   * free_unused_gpu_datas do not dereference a dangling pointer. In the
+   * vfio-handoff use case the removed GPU is always secondary; this guards
+   * the general case and the single-GPU tests. */
+  if (renderer_native->primary_gpu_kms == gpu_kms)
+    renderer_native->primary_gpu_kms = NULL;
+
+  /* Drop the renderer's GPU data while the MetaGpuKms is still alive, so that
+   * meta_renderer_native_gpu_data_free can disconnect its signal handler on
+   * the KMS device and release the render device (closing its DRM fd). */
+  g_hash_table_remove (renderer_native->gpu_datas, gpu_kms);
 }
 
 static void
@@ -1964,6 +2052,8 @@ meta_renderer_native_constructed (GObject *object)
 
   g_signal_connect (backend, "gpu-added",
                     G_CALLBACK (on_gpu_added), renderer_native);
+  g_signal_connect (backend, "gpu-removed",
+                    G_CALLBACK (on_gpu_removed), renderer_native);
   g_signal_connect (monitor_manager, "power-save-mode-changed",
                     G_CALLBACK (on_power_save_mode_changed), renderer_native);
 

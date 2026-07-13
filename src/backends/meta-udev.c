@@ -120,14 +120,24 @@ gboolean
 meta_is_udev_test_device (GUdevDevice *device)
 {
   const char *devpath;
+  const char *sysfs_path;
+
+  if (g_strcmp0 (g_udev_device_get_property (device, "ID_PATH"),
+                 "platform-vkms") == 0)
+    return TRUE;
 
   devpath = g_udev_device_get_property (device, "DEVPATH");
   if (devpath &&
       g_str_has_prefix (devpath, "/devices/faux/vkms/drm/card"))
     return TRUE;
 
-  return g_strcmp0 (g_udev_device_get_property (device, "ID_PATH"),
-                    "platform-vkms") == 0;
+  /* Broaden to any faux DRM device to catch extra vkms cards created via
+   * configfs by the two-GPU test backend. (vfio-handoff fork) */
+  sysfs_path = g_udev_device_get_sysfs_path (device);
+  if (sysfs_path && strstr (sysfs_path, "/devices/faux/"))
+    return TRUE;
+
+  return FALSE;
 }
 
 gboolean

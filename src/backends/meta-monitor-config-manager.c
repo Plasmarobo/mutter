@@ -521,12 +521,49 @@ typedef enum _MonitorMatchRule
   MONITOR_MATCH_ALLOW_FALLBACK = (1 << 5),
 } MonitorMatchRule;
 
+/*
+ * monitor_is_delegated: (vfio-handoff fork)
+ * TRUE if one of the monitor's outputs is named in MUTTER_VFIO_DELEGATE_CONNECTORS
+ * (comma-separated connector names, e.g. "DP-2"). Such a monitor is scanned out
+ * by an external leased worker and must be excluded from mutter's configs.
+ */
+static gboolean
+monitor_is_delegated (MetaMonitor *monitor)
+{
+  const char *list = g_getenv ("MUTTER_VFIO_DELEGATE_CONNECTORS");
+  g_auto (GStrv) names = NULL;
+  MetaMonitorSpec *spec;
+  int i;
+
+  if (!list || !*list)
+    return FALSE;
+
+  spec = meta_monitor_get_spec (monitor);
+  if (!spec || !spec->connector)
+    return FALSE;
+
+  names = g_strsplit (list, ",", -1);
+  for (i = 0; names[i]; i++)
+    {
+      if (g_strcmp0 (g_strstrip (names[i]), spec->connector) == 0)
+        return TRUE;
+    }
+
+  return FALSE;
+}
+
 static gboolean
 monitor_matches_rule (MetaMonitor        *monitor,
                       MetaMonitorManager *monitor_manager,
                       MonitorMatchRule    match_rule)
 {
   if (!monitor)
+    return FALSE;
+
+  /* A delegated monitor (its connector listed in MUTTER_VFIO_DELEGATE_CONNECTORS)
+   * is scanned out by an external leased worker, not by mutter, so it must never
+   * be enabled in a mutter monitors config. */
+  if (monitor_is_delegated (monitor))
     return FALSE;
 
   if (match_rule & MONITOR_MATCH_BUILTIN)

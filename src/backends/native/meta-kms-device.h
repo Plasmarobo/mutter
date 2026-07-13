@@ -92,6 +92,7 @@ gboolean meta_kms_device_lease_objects (MetaKmsDevice  *device,
                                         uint32_t       *out_lessee_id,
                                         GError        **error);
 
+META_EXPORT_TEST
 gboolean meta_kms_device_revoke_lease (MetaKmsDevice  *device,
                                        uint32_t        lessee_id,
                                        GError        **error);
