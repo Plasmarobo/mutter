@@ -3977,6 +3977,34 @@ destroy_monitor (MetaMonitor *monitor)
   g_object_unref (monitor);
 }
 
+/* vfio-handoff fork: TRUE if this output's connector is named in
+ * MUTTER_VFIO_DELEGATE_CONNECTORS, i.e. it is scanned out by an external worker
+ * (dp2d) and must not be exposed as a mutter monitor. */
+static gboolean
+output_is_delegated (MetaOutput *output)
+{
+  const char *list = g_getenv ("MUTTER_VFIO_DELEGATE_CONNECTORS");
+  const char *name;
+  g_auto (GStrv) connectors = NULL;
+  int i;
+
+  if (!list || !*list)
+    return FALSE;
+
+  name = meta_output_get_name (output);
+  if (!name)
+    return FALSE;
+
+  connectors = g_strsplit (list, ",", -1);
+  for (i = 0; connectors[i]; i++)
+    {
+      if (g_strcmp0 (g_strstrip (connectors[i]), name) == 0)
+        return TRUE;
+    }
+
+  return FALSE;
+}
+
 static void
 rebuild_monitors (MetaMonitorManager *manager)
 {
@@ -3999,6 +4027,15 @@ rebuild_monitors (MetaMonitorManager *manager)
         {
           MetaOutput *output = k->data;
           const MetaOutputInfo *output_info = meta_output_get_info (output);
+
+          /* vfio-handoff fork: a delegated connector (its output listed in
+           * MUTTER_VFIO_DELEGATE_CONNECTORS) is driven by an external worker
+           * (dp2d) via a DRM lease. It must not appear as a mutter monitor at
+           * all — otherwise it shows up as a phantom, output-less monitor in
+           * the layout/Settings alongside the virtual monitor that actually
+           * carries its content. Skipping it also leaves its CRTC free to lease. */
+          if (output_is_delegated (output))
+            continue;
 
           if (output_info->tile_info.group_id)
             {

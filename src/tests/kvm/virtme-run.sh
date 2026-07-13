@@ -17,6 +17,9 @@ HOME=$HOME \
 LD_LIBRARY_PATH=$LD_LIBRARY_PATH \
 XDG_DATA_DIRS=$XDG_DATA_DIRS \
 MUTTER_DEBUG=$MUTTER_DEBUG \
+META_DBUS_RUNNER_WRAPPER=$META_DBUS_RUNNER_WRAPPER \
+MUTTER_TEST_COREDUMP_DIR=$MUTTER_TEST_COREDUMP_DIR \
+MUTTER_TEST_SECOND_VKMS=$MUTTER_TEST_SECOND_VKMS \
 $VM_ENV \
 "
 
@@ -43,12 +46,20 @@ if [[ "$(stat -c '%t:%T' -L /proc/$$/fd/0)" == "0:0" ]]; then
   rm -f $XDG_RUNTIME_DIR/fake-stdin.$$
 fi
 
+# NOTE: virtme-ng passes --script-sh via the kernel command line (base64), which
+# is length-limited and silently truncates long scripts. mutter's script bundles
+# a large environment, so we write the guest script to a file on the shared
+# (9p) build dir and run that file instead of inlining it.
 SCRIPT="\
   env $VIRTME_ENV $DIRNAME/run-kvm-test.sh \
-  \\\"$WRAPPER\\\" \\\"$WRAPPER_ARGS\\\" \
-  \\\"$TEST_RESULT_FILE\\\" \
+  \"$WRAPPER\" \"$WRAPPER_ARGS\" \
+  \"$TEST_RESULT_FILE\" \
   $(printf "\"%s\" " "${@:6}")\
 "
+
+SCRIPT_FILE=$(mktemp -p "$TEST_BUILD_DIR" test-script-XXXXXX.sh)
+cleanup_paths="$cleanup_paths $SCRIPT_FILE"
+printf '%s\n' "$SCRIPT" > "$SCRIPT_FILE"
 
 if [ -v "$MUTTER_TEST_ROOT" ]; then
   ISOLATE_DIRS_ARGS="--rwdir=$MUTTER_TEST_ROOT"
@@ -57,10 +68,11 @@ fi
 echo Running tests in virtual machine ...
 virtme-run \
   --memory=1024M \
+  --mods none \
   --rw \
   --pwd \
   --kimg "$IMAGE" \
-  --script-sh "sh -c \"$SCRIPT\"" \
+  --script-sh "sh \"$SCRIPT_FILE\"" \
   $ISOLATE_DIRS_ARGS \
   --qemu-opts -cpu host,pdcm=off -smp 2
 VM_RESULT=$?

@@ -21,6 +21,7 @@ else
       '@OUTPUT@',
       '--enable', 'CONFIG_DRM_VKMS',
       '--enable', 'CONFIG_INPUT_UINPUT',
+      '--enable', 'CONFIG_DEBUG_FS',
     ]
   )
   kernel_image_path = kernel_image_target.full_path()

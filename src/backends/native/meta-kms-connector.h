@@ -94,6 +94,7 @@ uint32_t meta_kms_connector_get_connector_type (MetaKmsConnector *connector);
 
 uint32_t meta_kms_connector_get_id (MetaKmsConnector *connector);
 
+META_EXPORT_TEST
 const char * meta_kms_connector_get_name (MetaKmsConnector *connector);
 
 META_EXPORT_TEST
