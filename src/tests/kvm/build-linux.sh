@@ -59,7 +59,9 @@ fi
 git config user.name "Mutter CI"
 git config user.email "mutter@gitlab.gnome.org"
 
-cat << EOT | git am
+# The C23 fixup below is only needed for older kernels; newer kernels already
+# include it, so tolerate the patch failing to apply.
+cat << EOT | git am || git am --abort || true
 From 633be2bc828b77d8bc253e2df381f1c45f895e5a Mon Sep 17 00:00:00 2001
 From: Jakub Jelinek <jakub@redhat.com>
 Date: Mon, 20 Jan 2025 13:00:46 +0100

@@ -52,6 +52,10 @@ __EOF__
 
 chmod +x "$SCRIPT_FILE"
 
+SCRIPT_FILE=$(mktemp -p "$TEST_BUILD_DIR" test-script-XXXXXX.sh)
+cleanup_paths="$cleanup_paths $SCRIPT_FILE"
+printf '%s\n' "$SCRIPT" > "$SCRIPT_FILE"
+
 if [ -v "$MUTTER_TEST_ROOT" ]; then
   ISOLATE_DIRS_ARGS="--rwdir=$MUTTER_TEST_ROOT"
 fi
@@ -60,6 +64,7 @@ echo Running tests in virtual machine ...
 vng \
   --run "$IMAGE" \
   --memory=1024M \
+  --mods none \
   --rw \
   --exec "$SCRIPT_FILE" \
   --cpus 2 \

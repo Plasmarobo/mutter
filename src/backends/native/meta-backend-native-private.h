@@ -38,3 +38,32 @@ MetaDevicePool * meta_backend_native_get_device_pool (MetaBackendNative *native)
 MetaRenderDevice * meta_backend_native_get_render_device (MetaBackendNative  *backend_native,
                                                           const char         *device_path,
                                                           GError            **error);
+
+META_EXPORT_TEST
+gboolean meta_backend_native_suspend_gpu (MetaBackendNative  *backend_native,
+                                          const char         *device_path,
+                                          GError            **error);
+
+META_EXPORT_TEST
+gboolean meta_backend_native_resume_gpu (MetaBackendNative  *backend_native,
+                                         const char         *device_path,
+                                         GError            **error);
+
+META_EXPORT_TEST
+gboolean meta_backend_native_lease_connector (MetaBackendNative  *backend_native,
+                                              const char         *device_path,
+                                              const char         *connector_name,
+                                              int                *out_fd,
+                                              uint32_t           *out_lessee_id,
+                                              GError            **error);
+
+META_EXPORT_TEST
+gboolean meta_backend_native_revoke_lease (MetaBackendNative  *backend_native,
+                                           const char         *device_path,
+                                           uint32_t            lessee_id,
+                                           GError            **error);
+
+typedef struct _MetaDp2Delegate MetaDp2Delegate;
+
+META_EXPORT_TEST
+MetaDp2Delegate * meta_backend_native_get_dp2_delegate (MetaBackendNative *backend_native);

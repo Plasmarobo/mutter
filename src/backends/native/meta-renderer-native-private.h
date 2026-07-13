@@ -74,6 +74,7 @@ MetaEgl * meta_renderer_native_get_egl (MetaRendererNative *renderer_native);
 
 MetaGles3 * meta_renderer_native_get_gles3 (MetaRendererNative *renderer_native);
 
+META_EXPORT_TEST
 MetaRendererNativeGpuData * meta_renderer_native_get_gpu_data (MetaRendererNative *renderer_native,
                                                                MetaGpuKms         *gpu_kms);
 
