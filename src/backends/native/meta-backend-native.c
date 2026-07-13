@@ -53,8 +53,15 @@
 #include "backends/native/meta-device-pool-private.h"
 #include "backends/native/meta-kms.h"
 #include "backends/native/meta-kms-device.h"
+#include "backends/native/meta-crtc-kms.h"
+#include "backends/native/meta-kms-connector.h"
+#include "backends/native/meta-kms-crtc.h"
+#include "backends/native/meta-kms-crtc-private.h"
+#include "backends/native/meta-kms-plane.h"
 #include "backends/native/meta-monitor-manager-native.h"
 #include "backends/native/meta-render-device-gbm.h"
+#include "backends/native/meta-vfio-handoff.h"
+#include "backends/native/meta-dp2-delegate.h"
 #include "backends/native/meta-renderer-native.h"
 #include "backends/native/meta-seat-native.h"
 #include "backends/native/meta-stage-native.h"
@@ -91,6 +98,9 @@ typedef struct _MetaBackendNativePrivate
 
   MetaBackendNativeMode mode;
 
+  MetaVfioHandoff *vfio_handoff;
+  MetaDp2Delegate *dp2_delegate;
+
 #ifdef HAVE_EGL_DEVICE
   MetaRenderDeviceEglStream *render_device_egl_stream;
 #endif
@@ -111,8 +121,14 @@ meta_backend_native_dispose (GObject *object)
   MetaBackendNativePrivate *priv =
     meta_backend_native_get_instance_private (native);
 
+  /* Stop the DP-2 worker and revoke its lease while the GPUs (and the KMS
+   * device the lease belongs to) still exist, i.e. before the parent backend
+   * dispose tears them down. */
+  g_clear_object (&priv->dp2_delegate);
+
   G_OBJECT_CLASS (meta_backend_native_parent_class)->dispose (object);
 
+  g_clear_object (&priv->vfio_handoff);
   g_clear_pointer (&priv->startup_render_devices, g_hash_table_unref);
   g_clear_object (&priv->kms);
   g_clear_object (&priv->device_pool);
@@ -635,6 +651,337 @@ on_udev_device_added (MetaUdev          *udev,
     }
 }
 
+/*
+ * meta_backend_native_suspend_gpu: (vfio-handoff fork)
+ * Remove the GPU whose DRM device path is @device_path from the running
+ * compositor and close its device fds, so it can be bound to VFIO and handed to
+ * a virtual machine. The caller is responsible for first disabling the GPU's
+ * output (e.g. via a monitors-config apply); removing a GPU that still drives a
+ * monitor is not supported. Returns FALSE (with @error set) if no such GPU is
+ * present.
+ */
+gboolean
+meta_backend_native_suspend_gpu (MetaBackendNative  *backend_native,
+                                 const char         *device_path,
+                                 GError            **error)
+{
+  MetaBackend *backend = META_BACKEND (backend_native);
+  MetaKms *kms = meta_backend_native_get_kms (backend_native);
+  MetaBackendNativePrivate *priv =
+    meta_backend_native_get_instance_private (backend_native);
+  GList *l;
+
+  for (l = meta_backend_get_gpus (backend); l; l = l->next)
+    {
+      MetaGpuKms *gpu_kms = l->data;
+
+      if (g_strcmp0 (meta_gpu_kms_get_file_path (gpu_kms), device_path) == 0)
+        {
+          MetaKmsDevice *kms_device = meta_gpu_kms_get_kms_device (gpu_kms);
+
+          /* If a delegated-output worker holds a lease on this GPU, stop it and
+           * revoke the lease first, otherwise removing the KMS device would
+           * leave a dangling lessee. */
+          if (priv->dp2_delegate &&
+              g_strcmp0 (meta_dp2_delegate_get_device_path (priv->dp2_delegate),
+                         device_path) == 0)
+            {
+              g_autoptr (GError) stop_error = NULL;
+
+              if (!meta_dp2_delegate_stop (priv->dp2_delegate, &stop_error))
+                g_warning ("SuspendGPU: stopping DP-2 worker failed: %s",
+                           stop_error->message);
+            }
+
+          /* Remove the KMS device from MetaKms *before* removing the GPU. The
+           * GPU removal rebuilds the monitor manager, which emits
+           * monitors-changed; handlers such as the DRM lease manager iterate
+           * meta_kms_get_devices() and call meta_output_get_monitor() on every
+           * connector. If this device were still listed, those handlers would
+           * dereference the removed GPU's outputs whose monitor has just been
+           * cleared.
+           *
+           * MetaGpuKms does not hold its own reference to the device, and
+           * meta_kms_remove_device() drops the only one, so take a temporary
+           * reference to keep the device alive until the GPU (and its renderer
+           * GPU data, which disconnects a signal handler on the device) has
+           * been torn down. */
+          g_object_ref (kms_device);
+          meta_kms_remove_device (kms, kms_device);
+          meta_backend_remove_gpu (backend, META_GPU (gpu_kms));
+          g_object_unref (kms_device);
+          return TRUE;
+        }
+    }
+
+  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+               "GPU '%s' is not present", device_path);
+  return FALSE;
+}
+
+/*
+ * meta_backend_native_resume_gpu: (vfio-handoff fork)
+ * Re-add a GPU that was previously removed with meta_backend_remove_gpu, by
+ * re-enumerating its DRM device by path and recreating the KMS device and
+ * MetaGpuKms for it. The caller is responsible for re-enabling the GPU's output
+ * afterwards (e.g. via a monitors-config apply). Returns FALSE (with @error set)
+ * if the device is not present or cannot be opened.
+ */
+gboolean
+meta_backend_native_resume_gpu (MetaBackendNative  *backend_native,
+                                const char         *device_path,
+                                GError            **error)
+{
+  MetaBackend *backend = META_BACKEND (backend_native);
+  MetaUdev *udev = meta_backend_get_udev (backend);
+  GList *devices;
+  GList *l;
+  GUdevDevice *device = NULL;
+  gboolean ret;
+
+  /* Idempotent: if the GPU is already present (e.g. mutter re-added it via a
+   * udev hotplug when the DRM node reappeared), there is nothing to do. */
+  for (l = meta_backend_get_gpus (backend); l; l = l->next)
+    {
+      MetaGpuKms *gpu_kms = l->data;
+
+      if (g_strcmp0 (meta_gpu_kms_get_file_path (gpu_kms), device_path) == 0)
+        return TRUE;
+    }
+
+  devices = meta_udev_list_drm_devices (udev, META_UDEV_DEVICE_TYPE_CARD, error);
+  if (*error)
+    return FALSE;
+
+  for (l = devices; l; l = l->next)
+    {
+      GUdevDevice *candidate = l->data;
+
+      if (g_strcmp0 (g_udev_device_get_device_file (candidate),
+                     device_path) == 0)
+        {
+          device = candidate;
+          break;
+        }
+    }
+
+  if (!device)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                   "DRM device '%s' is not present", device_path);
+      g_list_free_full (devices, g_object_unref);
+      return FALSE;
+    }
+
+  ret = add_drm_device (backend_native, device, error);
+  g_list_free_full (devices, g_object_unref);
+
+  /* Re-read monitor state so the re-added GPU's connectors (e.g. DP-2) come
+   * back as monitors automatically. Without this the caller had to force a
+   * re-probe (e.g. a VT switch) before the output would re-enumerate. */
+  if (ret)
+    {
+      MetaMonitorManager *monitor_manager =
+        meta_backend_get_monitor_manager (backend);
+
+      if (monitor_manager)
+        meta_monitor_manager_reload (monitor_manager);
+    }
+
+  return ret;
+}
+
+/*
+ * meta_backend_native_get_dp2_delegate: (vfio-handoff fork)
+ * Return the delegated-output worker manager, or NULL if this backend mode does
+ * not have one.
+ */
+MetaDp2Delegate *
+meta_backend_native_get_dp2_delegate (MetaBackendNative *backend_native)
+{
+  MetaBackendNativePrivate *priv =
+    meta_backend_native_get_instance_private (backend_native);
+
+  return priv->dp2_delegate;
+}
+
+/*
+ * meta_backend_native_lease_connector: (vfio-handoff fork)
+ * Create a DRM lease for the connector named @connector_name on the GPU whose
+ * DRM device path is @device_path, handing scanout of that connector to an
+ * external process (the DP-2 worker). The connector's CRTC must already be
+ * free (its output disabled, e.g. via a monitors-config apply) — otherwise this
+ * fails. On success returns the lease fd in @out_fd and the lessee id in
+ * @out_lessee_id, and marks the CRTC leased so mutter leaves it alone.
+ */
+static MetaKmsCrtc *
+find_free_crtc_for_connector (MetaKmsConnector *connector)
+{
+  MetaKmsDevice *device = meta_kms_connector_get_device (connector);
+  const MetaKmsConnectorState *state =
+    meta_kms_connector_get_current_state (connector);
+  GList *l;
+
+  if (!state)
+    return NULL;
+
+  for (l = meta_kms_device_get_crtcs (device); l; l = l->next)
+    {
+      MetaKmsCrtc *kms_crtc = l->data;
+      MetaCrtcKms *crtc_kms = meta_crtc_kms_from_kms_crtc (kms_crtc);
+      uint32_t crtc_idx;
+
+      if (meta_crtc_is_leased (META_CRTC (crtc_kms)))
+        continue;
+      if (meta_crtc_get_outputs (META_CRTC (crtc_kms)) != NULL)
+        continue;
+
+      crtc_idx = meta_kms_crtc_get_idx (kms_crtc);
+      if (!(state->common_possible_crtcs & (1 << crtc_idx)))
+        continue;
+
+      return kms_crtc;
+    }
+
+  return NULL;
+}
+
+static MetaKmsPlane *
+find_free_plane_for_crtc (MetaKmsCrtc      *kms_crtc,
+                          MetaKmsPlaneType  plane_type)
+{
+  MetaKmsDevice *device = meta_kms_crtc_get_device (kms_crtc);
+  GList *l;
+
+  for (l = meta_kms_device_get_planes (device); l; l = l->next)
+    {
+      MetaKmsPlane *plane = l->data;
+
+      if (meta_kms_plane_get_plane_type (plane) != plane_type)
+        continue;
+      if (!meta_kms_plane_is_usable_with (plane, kms_crtc))
+        continue;
+
+      return plane;
+    }
+
+  return NULL;
+}
+
+gboolean
+meta_backend_native_lease_connector (MetaBackendNative  *backend_native,
+                                     const char         *device_path,
+                                     const char         *connector_name,
+                                     int                *out_fd,
+                                     uint32_t           *out_lessee_id,
+                                     GError            **error)
+{
+  MetaBackend *backend = META_BACKEND (backend_native);
+  GList *l;
+
+  for (l = meta_backend_get_gpus (backend); l; l = l->next)
+    {
+      MetaGpuKms *gpu_kms = l->data;
+      MetaKmsDevice *kms_device;
+      GList *k;
+
+      if (g_strcmp0 (meta_gpu_kms_get_file_path (gpu_kms), device_path) != 0)
+        continue;
+
+      kms_device = meta_gpu_kms_get_kms_device (gpu_kms);
+
+      for (k = meta_kms_device_get_connectors (kms_device); k; k = k->next)
+        {
+          MetaKmsConnector *connector = k->data;
+          MetaKmsCrtc *crtc;
+          MetaKmsPlane *primary_plane;
+          MetaKmsPlane *cursor_plane;
+          g_autoptr (GList) connectors = NULL;
+          g_autoptr (GList) crtcs = NULL;
+          g_autoptr (GList) planes = NULL;
+
+          if (g_strcmp0 (meta_kms_connector_get_name (connector),
+                         connector_name) != 0)
+            continue;
+
+          crtc = find_free_crtc_for_connector (connector);
+          if (!crtc)
+            {
+              g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                           "No free CRTC for connector '%s' "
+                           "(disable its output first)", connector_name);
+              return FALSE;
+            }
+
+          primary_plane =
+            find_free_plane_for_crtc (crtc, META_KMS_PLANE_TYPE_PRIMARY);
+          if (!primary_plane)
+            {
+              g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                           "No primary plane for connector '%s'",
+                           connector_name);
+              return FALSE;
+            }
+          cursor_plane =
+            find_free_plane_for_crtc (crtc, META_KMS_PLANE_TYPE_CURSOR);
+
+          connectors = g_list_append (connectors, connector);
+          crtcs = g_list_append (crtcs, crtc);
+          planes = g_list_append (planes, primary_plane);
+          if (cursor_plane)
+            planes = g_list_append (planes, cursor_plane);
+
+          if (!meta_kms_device_lease_objects (kms_device, connectors, crtcs,
+                                              planes, out_fd, out_lessee_id,
+                                              error))
+            return FALSE;
+
+          return TRUE;
+        }
+
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                   "Connector '%s' not found on GPU '%s'",
+                   connector_name, device_path);
+      return FALSE;
+    }
+
+  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+               "GPU '%s' is not present", device_path);
+  return FALSE;
+}
+
+/*
+ * meta_backend_native_revoke_lease: (vfio-handoff fork)
+ * Revoke a lease previously created with meta_backend_native_lease_connector on
+ * the GPU whose DRM device path is @device_path, returning its connector to
+ * mutter's control.
+ */
+gboolean
+meta_backend_native_revoke_lease (MetaBackendNative  *backend_native,
+                                  const char         *device_path,
+                                  uint32_t            lessee_id,
+                                  GError            **error)
+{
+  MetaBackend *backend = META_BACKEND (backend_native);
+  GList *l;
+
+  for (l = meta_backend_get_gpus (backend); l; l = l->next)
+    {
+      MetaGpuKms *gpu_kms = l->data;
+      MetaKmsDevice *kms_device;
+
+      if (g_strcmp0 (meta_gpu_kms_get_file_path (gpu_kms), device_path) != 0)
+        continue;
+
+      kms_device = meta_gpu_kms_get_kms_device (gpu_kms);
+      return meta_kms_device_revoke_lease (kms_device, lessee_id, error);
+    }
+
+  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+               "GPU '%s' is not present", device_path);
+  return FALSE;
+}
+
 static gboolean
 init_gpus (MetaBackendNative  *native,
            GError            **error)
@@ -799,6 +1146,18 @@ meta_backend_native_init_basic (MetaBackend  *backend,
 
   if (!init_gpus (native, error))
     return FALSE;
+
+  /* vfio-handoff fork: expose the private SuspendGPU/ResumeGPU D-Bus interface
+   * on the real session bus so a trusted helper can loan a secondary GPU to a
+   * VM at runtime. Only in the default (real) mode. */
+  if (priv->mode == META_BACKEND_NATIVE_MODE_DEFAULT)
+    priv->vfio_handoff = meta_vfio_handoff_new (native);
+
+  /* vfio-handoff fork: the delegated-output worker manager. Also created under
+   * the vkms test mode so the lease+spawn lifecycle can be exercised. */
+  if (priv->mode == META_BACKEND_NATIVE_MODE_DEFAULT ||
+      priv->mode == META_BACKEND_NATIVE_MODE_TEST_VKMS)
+    priv->dp2_delegate = meta_dp2_delegate_new (native);
 
   g_signal_connect (meta_backend_get_context (backend),
                     "started",
