@@ -1,0 +1,9 @@
+build/
+_build/
+*.o
+*.lo
+*.so
+*.so.*
+__pycache__/
+*.pyc
+.pc/
