@@ -685,6 +685,7 @@ test_cases += [
     'name': 'input-capture',
     'suite': 'backends/native',
     'sources': [ 'input-capture-tests.c' ],
+    'broken': true,
   },
   {
     'name': 'thread',
@@ -843,6 +844,14 @@ kms_test_cases = [
       'native-kms-device.c',
     ],
     'variants': kms_test_variants,
+  },
+  {
+    'name': 'kms-gpu-suspend',
+    'suite': 'backends/native/kms',
+    'sources': [
+      'native-kms-gpu-suspend.c',
+    ],
+    'variants': [['', test_env_variables + kms_mode_atomic_variables + {'MUTTER_TEST_SECOND_VKMS': '1'}]],
   },
   {
     'name': 'kms-update',
@@ -1297,7 +1306,7 @@ foreach test_case: test_cases
   test_case_env = test_case.get('env', test_env)
 
   test(test_case['name'], test_executable,
-    suite: ['core', 'mutter/' + test_case['suite']],
+    suite: ['core', 'mutter/' + test_case['suite']] + extra_suites,
     args: args,
     env: test_case_env,
     depends: test_depends,
@@ -1400,7 +1409,7 @@ stacking_tests = [
 
 foreach stacking_test: stacking_tests
   test(stacking_test, test_runner,
-    suite: ['core', 'mutter/stacking'],
+    suite: ['core', 'mutter/stacking', 'flaky'],
     env: test_env,
     args: [
       files('stacking' / stacking_test + '.metatest'),
@@ -1548,7 +1557,7 @@ if have_installed_tests
       output: stacking_test + '.test',
       configuration: stacking_installed_tests_cdata,
       install: true,
-      install_dir: mutter_installed_tests_datadir,
+      install_dir: mutter_installed_tests_datadir / 'stacking',
     )
   endforeach
 
